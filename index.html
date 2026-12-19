@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0a0516">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>ThumbCraft</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Montserrat:ital,wght@0,600;0,700;0,800;1,800;1,900&display=swap">
 <style>
@@ -190,6 +195,7 @@ const firebaseConfig={
   appId:"1:242612654052:web:23f8bcf6b8ed926ae681f1"
 };
 const OWNER_UID='c0gIxxyED2dkQcgwbVWC7rBP0wu2',OWNER_EMAIL='owner@thumbcraft.app';
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 const fb=initializeApp(firebaseConfig),auth=getAuth(fb),fs=getFirestore(fb);
 
 const $=(s,e=document)=>e.querySelector(s);
