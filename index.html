@@ -384,9 +384,9 @@ function pfSection(){
   <div class="scroller ${ui.pgrid?'wrap':''}">${items.map(p=>`<div class="tcard"><img loading="lazy" alt="${esc(p.title)}" src="${p.img||svgThumb(p.title,p.c1||'#6a1bff',p.c2||'#ff2d95',p.cat)}"><small>${esc(p.title)}</small></div>`).join('')}</div>`:`<div class="card empty">${isOwner()?'Your portfolio is empty. Add thumbnails from Manage.':'Our portfolio is coming soon.'}</div>`}</section>`;
 }
 function chatSection(){
-  const intro=isOwner()?'Hello! I can summarise pending orders, earnings and payments.':'Hello! Ask me about your order status, delivery time, price or payment.';
+  const intro=isOwner()?'Hello! Ask me anything about the owner panel, or about your orders, earnings and payments.':'Hello! Ask me anything about the app: orders, price, payment, downloads, login and more.';
   const chips=isOwner()?['Pending orders','Earnings','Payments']:['Is my order confirmed?','When will I get my order?','What is the price?','How do I download?'];
-  return`<section class="sec"><header><h2>${t('askai')}</h2></header><div class="card"><div class="chat" id="chatlog"><div class="msg ai">${intro}</div>${ui.chat.map(m=>`<div class="msg ${m.me?'me':'ai'}">${esc(m.t)}</div>`).join('')}</div>
+  return`<section class="sec"><header><h2>${t('askai')}</h2></header><div class="card"><div class="chat" id="chatlog"><div class="msg ai">${intro}</div>${ui.chat.map(msgHtml).join('')}</div>
   <div class="chips" style="margin-top:8px">${chips.map(c=>`<button class="chip" data-act="chip" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
   <div class="chatbar"><input id="chatin" type="text" placeholder="Ask anything..." aria-label="Question"><button class="btn" data-act="chatsend" aria-label="Send">${ic('send')}</button></div></div></section>`;
 }
@@ -492,7 +492,8 @@ function orderActions(o){
   const needUnlock=o.price>0&&!o.unlocked&&o.status!=='cancelled';
   return`${o.status==='requested'?`<button class="btn green sm" data-act="confirmord" data-id="${esc(o.id)}">${ic('check')} Confirm order</button>`:''}
   <label class="btn sm" style="cursor:pointer">${ic('upload')} ${o.preview?'Replace thumbnail':'Upload Thumbnail'}<input type="file" accept="image/*" hidden data-up="${esc(o.id)}"></label>
-  ${needUnlock?`<button class="btn gold sm" data-act="unlockask" data-id="${esc(o.id)}">${ic('lock')} Unlock Download</button>`:''}`;
+  ${needUnlock?`<button class="btn gold sm" data-act="unlockask" data-id="${esc(o.id)}">${ic('lock')} Unlock Download</button>`:''}
+  <button class="btn bad sm" data-act="delask" data-id="${esc(o.id)}">${ic('trash')} Delete</button>`;
 }
 function ownerClients(){
   if(ui.cid){
@@ -557,8 +558,8 @@ function profileSheet(){
   sheet(t('profile'),`<div class="kv"><span>Role</span><span>Owner</span></div><div class="kv"><span>Name</span><span>${esc(app().ownerName)}</span></div><div class="kv"><span>App</span><span>${esc(app().name)}</span></div>`);
 }
 function notifSheet(){
-  const ns=db.notifs;
-  sheet(t('notifs'),ns.length?`<div class="list">${ns.map(n=>`<div class="card"><p>${esc(n.text)}</p><p class="small muted">${fmt(n.ts)}</p></div>`).join('')}</div>`:'<div class="empty">No notifications yet</div>');
+  const ns=db.notifs,own=isOwner();
+  sheet(t('notifs'),ns.length?`${own?`<button class="btn bad sm" style="margin-bottom:10px" data-act="nclear">${ic('trash')} Clear all</button>`:''}<div class="list" id="nlist">${ns.map(n=>`<div class="card"><div class="row nowrap"><div class="grow"><p>${esc(n.text)}</p><p class="small muted">${fmt(n.ts)}</p></div>${own?`<button class="ib" data-act="ndel" data-id="${esc(n.id)}" aria-label="Delete notification">${ic('trash')}</button>`:''}</div></div>`).join('')}</div>`:'<div class="empty">No notifications yet</div>');
   const un=ns.filter(n=>!n.read);
   if(un.length){const b=writeBatch(fs);un.forEach(n=>b.update(doc(fs,'notifs',n.id),{read:true}));b.commit().catch(e=>console.error(e))}
 }
@@ -571,33 +572,79 @@ function reqSheet(o){
   ${(o.regen||[]).map(r=>`<div class="card" style="margin-top:10px"><b class="small">Change request | ${fmt(r.ts)}</b><p class="small">${esc(r.text)}</p>${r.img?`<img class="thumb" style="margin-top:6px" src="${r.img}" alt="Attached">`:''}</div>`).join('')}
   <div class="row" style="margin-top:14px">${o.status==='requested'?`<button class="btn green" data-act="confirmord" data-id="${esc(o.id)}">Confirm</button><button class="btn bad" data-act="rejectord" data-id="${esc(o.id)}">Reject</button>`:''}
   ${o.price>0&&!o.unlocked&&o.status!=='cancelled'?`<button class="btn gold" data-act="unlockask" data-id="${esc(o.id)}">Unlock Download</button>`:''}
+  <button class="btn bad" data-act="delask" data-id="${esc(o.id)}">${ic('trash')} Delete order</button>
   <button class="btn ghost" data-act="client" data-id="${esc(o.uid)}">Client page</button>${o.wa?`<a class="btn gold" href="https://wa.me/91${esc(o.wa)}" target="_blank" rel="noopener">WhatsApp</a>`:''}</div>`);
 }
 
 /* ---------- assistant ---------- */
-function botReply(q){
-  q=q.toLowerCase();const a=app();
-  if(isOwner()){
-    const p=db.orders.filter(o=>o.status==='requested').length,r=db.orders.filter(o=>o.preview&&!o.unlocked&&o.price>0&&o.status!=='cancelled').length,e=db.orders.filter(o=>o.paid).reduce((x,o)=>x+o.price,0);
-    if(/pend|request|order/.test(q))return`${p} new order(s) awaiting confirmation.`;
-    if(/earn|income|money/.test(q))return`Total payments received so far: ${inr(e)}.`;
-    if(/pay/.test(q))return`${r} thumbnail(s) are delivered and waiting for payment verification.`;
-    return`Ask me about pending orders, earnings or payments.`;
-  }
-  const o=myOrders()[0];
-  if(/price|cost|how much/.test(q))return a.free?'All thumbnails are currently free.':`One thumbnail costs ${inr(a.price)} with a delivery time of ${a.hours} hours.`;
-  if(/download|save/.test(q))return`Open Your Order, tap Download and pay using the QR code. Send the payment screenshot on WhatsApp. Your HD download unlocks once the owner verifies it.`;
-  if(/regen|change/.test(q))return`You can request changes up to 2 times using Regenerate. This option is available until you download.`;
-  if(!o)return`You have no orders yet. Use Create (+) to place one.`;
-  if(/confirm/.test(q))return o.status==='requested'?`Order #${o.id} is awaiting confirmation from the owner.`:o.status==='cancelled'?`Order #${o.id} has been cancelled.`:`Yes, order #${o.id} is confirmed. Status: ${SLABEL[o.status]}.`;
-  if(/when|time|deliver|eta/.test(q))return o.status==='downloaded'?`Your order is complete and downloaded.`:`Order #${o.id} is expected to be complete by ${fmt(o.etaAt)}.`;
-  if(/pay/.test(q))return o.paid?`Payment verified (${inr(o.price)}).`:`Payment is due when you download. Price: ${effFree(o)?'free':inr(o.price)}.`;
-  return`I can help with order status, delivery time, price, payment and downloads. Try asking: "When will I get my order?"`;
+const WA_FALLBACK=`I am not sure about that one. Please message the owner on WhatsApp and they will help you.`;
+function customerIntents(){
+  const a=app(),o=myOrders()[0];
+  const price=a.free?'All thumbnails are currently free.':`One thumbnail costs ${inr(a.price)}, with a delivery time of ${a.hours} hours.`;
+  return[
+   {r:/^\s*(hi+|hello+|hey+|namaste|hlo)\b/,t:()=>`Hello! How can I help you? You can ask about orders, price, payment, downloads or how to use the app.`},
+   {r:/thank|thanks|shukriya|dhanyavad|great app/,t:()=>`You are welcome! Let me know if you need anything else.`},
+   {r:/about (this|the|your) app|what (is|are) (this|thumbcraft|the app)|who are you|what can you do|what do you do|kya hai/,t:()=>`ThumbCraft is a custom YouTube thumbnail design service. You place an order, preview your design, pay and download it in HD.`},
+   {r:/how.*(order|create|place|book|start)|new order|create.*thumbnail|make.*thumbnail|order kaise|kaise.*order/,t:()=>`Tap Create (+) at the bottom, enter your title, description and optional reference photo, then Submit. Check the price and delivery time and tap Confirm.`},
+   {r:/price|cost|charge|fee|rate|how much|kitna|kitne|paisa|rupee|rs\b/,t:()=>price},
+   {r:/deliver|how long|when|\btime\b|eta|kab|milega|ready|duration|hours/,t:()=>!o?`${price} After you order, you will see the exact delivery time.`:o.status==='downloaded'?`Your order #${o.id} is complete and downloaded.`:o.preview?`Your thumbnail #${o.id} is ready. Open Your Order to preview and download it.`:`Order #${o.id} is expected to be complete by ${fmt(o.etaAt)}.`},
+   {r:/status|confirm|progress|track|update|where is|my order|order hua/,t:()=>!o?`You have no orders yet. Use Create (+) to place one.`:o.status==='requested'?`Order #${o.id} is waiting for the owner to confirm it.`:o.status==='cancelled'?`Order #${o.id} was cancelled.`:`Order #${o.id} is ${SLABEL[o.status]}. ${(o.update||{}).text||''}`},
+   {r:/\bpay|payment|upi|qr|screenshot|unlock|paid|google ?pay|phonepe|paytm/,t:()=>o&&o.paid?`Your payment for #${o.id} is verified and your download is unlocked.`:a.free?`Everything is free right now, so no payment is needed.`:`Open Your Order and tap Download. Scan the QR and pay ${inr(o?o.price:a.price)}, then send the payment screenshot on WhatsApp. Your HD download unlocks after the owner verifies it.`},
+   {r:/download|hd\b|quality|resolution|save|gallery|device/,t:()=>`When your thumbnail is ready, tap Download in Your Order. After payment is verified, the HD file is saved to your phone.`},
+   {r:/preview|blur|watermark|see (my|the) thumbnail|dikha/,t:()=>`Your thumbnail first appears blurred. Tap Preview to see it clearly for 3 seconds. It has a watermark. The clean HD file is yours after payment.`},
+   {r:/regen|change|edit|revision|modify|redo|badal|correction/,t:()=>`You can request changes up to 2 times using Regenerate in Your Order. Describe what to change and attach an image if you like. This works until you download.`},
+   {r:/reference|photo|image|attach|upload|picture|pic\b/,t:()=>`You can upload a reference photo while creating an order, and attach an image when you use Regenerate.`},
+   {r:/another|second|next order|more than one|multiple|new order|naya order|again/,t:()=>`You can place a new order after you download your current one. Finish and download your current order first.`},
+   {r:/login|log in|register|sign ?up|\bpin\b|password|forgot|otp|account/,t:()=>/forgot|reset|lost|bhool/.test(q_)?`If you forgot your PIN, please contact the owner on WhatsApp so they can reset your account.`:`You log in with your mobile number and your 6-digit PIN. New here? Choose Register on the login screen.`,wa:()=>/forgot|reset|lost|bhool/.test(q_)},
+   {r:/notification|bell|alert/,t:()=>`The bell icon shows updates like order confirmed and payment successful.`},
+   {r:/theme|dark|light|language|hindi|setting/,t:()=>`Open Settings (gear icon) to change the theme between Dark and Light, and the language between English and Hindi.`},
+   {r:/install|home screen|apk|play ?store|shortcut/,t:()=>`Open the app link in Chrome, tap the three dots and choose Install app or Add to Home screen.`},
+   {r:/cancel|refund|money back|return/,t:()=>`For cancellations or refunds, please contact the owner on WhatsApp.`,wa:()=>true},
+   {r:/contact|support|help|whatsapp|call|owner|number|complaint|problem|issue/,t:()=>`You can reach the owner directly on WhatsApp.`,wa:()=>true},
+   {r:/free|discount|offer|coupon/,t:()=>a.free?`Thumbnails are free right now.`:`${price} For any offers, please ask the owner on WhatsApp.`,wa:()=>!a.free},
+   {r:/safe|secure|privacy|data|private/,t:()=>`Your orders are private. Only you and the owner can see them.`}
+  ];
 }
+function ownerIntents(){
+  const os=db.orders,pend=os.filter(o=>o.status==='requested').length,wait=os.filter(o=>o.preview&&!o.unlocked&&o.price>0&&o.status!=='cancelled').length,earn=os.filter(o=>o.paid).reduce((x,o)=>x+o.price,0);
+  return[
+   {r:/^\s*(hi+|hello+|hey+|namaste|hlo)\b/,t:()=>`Hello! Ask me how to use any part of the owner panel.`},
+   {r:/thank|thanks|shukriya|dhanyavad/,t:()=>`You are welcome!`},
+   {r:/pending|new order|awaiting|how many order|kitne order/,t:()=>`${pend} new order(s) awaiting confirmation. You have ${os.length} order(s) in total.`},
+   {r:/earning|income|revenue|total|money|kamai/,t:()=>`Total payments verified so far: ${inr(earn)}. Deleting a paid order removes it from this total.`},
+   {r:/\bpay|paid|payment|unlock|verify|screenshot/,t:()=>`${wait} delivered thumbnail(s) are waiting for payment. When a client sends the screenshot on WhatsApp, open their order and tap Unlock Download.`},
+   {r:/client|customer|who is/,t:()=>`A client is a customer who registered in the app. Open the Clients tab to see each client, their orders, upload thumbnails and send messages.`},
+   {r:/upload|deliver|thumbnail|design|send/,t:()=>`Open Clients, choose the client, then tap Upload Thumbnail on their order. The client sees it blurred and gets a notification.`},
+   {r:/confirm|reject|accept|approve/,t:()=>`Open the Orders tab, tap an order and choose Confirm or Reject.`},
+   {r:/delete|remove|clear/,t:()=>`To delete an order, open it and tap Delete order. To delete notifications, open the bell and use the dustbin icon or Clear all.`},
+   {r:/price|free|cost|delivery time|hours|charge/,t:()=>`Go to Manage, then Pricing, to change the price and delivery time or switch Free mode on. In Free mode, clients download without paying.`},
+   {r:/qr|upi/,t:()=>`Go to Manage, then QR, to upload your payment QR and save your UPI ID.`},
+   {r:/portfolio|sample|categor/,t:()=>`Go to Manage, then Portfolio, to add, replace or delete thumbnails. You can create new categories too.`},
+   {r:/whatsapp|support number/,t:()=>`Go to Manage, then App, to set your WhatsApp number (with 91). Customers use it for payment screenshots and support.`},
+   {r:/password|owner name|change name|login/,t:()=>`Open Settings (gear icon) and use Owner name and password. If you forget the password, reset it from Firebase Console, Authentication, Users.`},
+   {r:/\bpin\b|forgot|reset|account/,t:()=>`If a client forgets their PIN, delete their account in Firebase Console, Authentication, Users. They can then register again with the same number.`},
+   {r:/history|activity|log/,t:()=>`The History tab shows all activity with filters for orders, payments, downloads and regenerations.`},
+   {r:/limit|backup|storage|free plan|quota/,t:()=>`The free Firebase plan gives about 1 GB of storage. Delete old orders from time to time to free space.`},
+   {r:/share|link|install|app link/,t:()=>`Share this link with customers: ${location.origin+location.pathname}`}
+  ];
+}
+let q_='';
+function botReply(q){
+  q_=q=q.toLowerCase();
+  const list=isOwner()?ownerIntents():customerIntents();
+  let best=null,bs=0;
+  for(const it of list){
+    const n=(q.match(new RegExp(it.r.source,'g'))||[]).length;
+    if(n>bs){bs=n;best=it}
+  }
+  if(!best)return isOwner()?{t:`I am not sure about that. Try asking about orders, payments, price, QR, portfolio, deleting orders or passwords.`}:{t:WA_FALLBACK,wa:true};
+  return{t:best.t(),wa:best.wa?best.wa():false};
+}
+const msgHtml=m=>`<div class="msg ${m.me?'me':'ai'}">${esc(m.t)}${m.wa&&app().wa?`<br><a class="btn gold sm" style="margin-top:8px" href="https://wa.me/${esc(app().wa)}" target="_blank" rel="noopener">WhatsApp support</a>`:''}</div>`;
 function chatSend(txt){
   txt=(txt||'').trim();if(!txt)return;
-  const r=botReply(txt);ui.chat.push({me:true,t:txt},{me:false,t:r});
-  const l=$('#chatlog');if(l){l.insertAdjacentHTML('beforeend',`<div class="msg me">${esc(txt)}</div><div class="msg ai">${esc(r)}</div>`);l.scrollTop=l.scrollHeight}
+  const r=botReply(txt);ui.chat.push({me:true,t:txt},{me:false,t:r.t,wa:r.wa});
+  const l=$('#chatlog');if(l){l.insertAdjacentHTML('beforeend',msgHtml({me:true,t:txt})+msgHtml({me:false,t:r.t,wa:r.wa}));l.scrollTop=l.scrollHeight}
   const i=$('#chatin');if(i)i.value='';
 }
 
@@ -776,6 +823,30 @@ const A={
       await addLog(o,'payment','Payment verified, '+inr(o.price));
       await notify(o.uid,`${o.id} | Payment successful. Download unlocked.`);closeSheet();
     },'Download unlocked');
+  },
+  delask(el){
+    const o=db.orders.find(x=>x.id===el.dataset.id);
+    sheet('Delete order',`<p style="margin-bottom:6px">Delete order <b>#${esc(o.id)}</b> from <b>${esc(o.cname)}</b>?</p><p class="small muted" style="margin-bottom:14px">The order, its thumbnail and its details will be removed permanently. It will also disappear from the customer's app${o.paid?` and its ${inr(o.price)} will be removed from Total earning`:''}. This cannot be undone.</p><div class="row two"><button class="btn bad" data-act="deldo" data-id="${esc(o.id)}">Yes, delete</button><button class="btn ghost" data-act="close">Cancel</button></div>`,true);
+  },
+  async deldo(el){
+    const o=db.orders.find(x=>x.id===el.dataset.id);
+    await run(async()=>{
+      const b=writeBatch(fs);
+      b.delete(doc(fs,'orders',o.id,'files','hd'));
+      b.delete(doc(fs,'orders',o.id));
+      await b.commit();closeSheet();
+    },'Order deleted');
+  },
+  async ndel(el){
+    const card=el.closest('.card');
+    await run(()=>deleteDoc(doc(fs,'notifs',el.dataset.id)));
+    if(card)card.remove();
+  },
+  async nclear(){
+    await run(async()=>{
+      const b=writeBatch(fs);db.notifs.forEach(n=>b.delete(doc(fs,'notifs',n.id)));await b.commit();
+      const l=$('#nlist');if(l)l.innerHTML='<div class="empty">No notifications yet</div>';
+    },'Notifications cleared');
   },
   async msg(el){const o=db.orders.find(x=>x.id===el.dataset.id);await sendMsg(o,el.dataset.v)},
   async msgc(el){const i=$('#cm-'+el.dataset.id),v=i.value.trim();if(!v)return toast('Please type a message');await sendMsg(db.orders.find(x=>x.id===el.dataset.id),v)},
