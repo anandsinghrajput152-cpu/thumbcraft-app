@@ -285,6 +285,18 @@ function authMsg(e){
 /* ---------- data layer ---------- */
 function stop(list){list.splice(0).forEach(u=>{try{u()}catch(e){}})}
 function listenErr(e){console.error(e);if(e&&e.code==='permission-denied')toast('Permission denied. Please log in again.')}
+const VAPID_PUB='BPGAheyoHLUTnnAJLHaraHwjBb-zObKlVUhJ2UTXHccFsPA63HFNvsHCT65F7h9peLJ9u4-CApO3dR8xwC6TxRM';
+const urlB64=b=>{const p='='.repeat((4-b.length%4)%4),r=atob((b+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(r,c=>c.charCodeAt(0))};
+async function ensurePush(){
+  try{
+    if(!VAPID_PUB||!ui.user||!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)||Notification.permission!=='granted')return;
+    const reg=await navigator.serviceWorker.ready;
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlB64(VAPID_PUB)});
+    const id=btoa(sub.endpoint).replace(/[^a-zA-Z0-9]/g,'').slice(-48);
+    await setDoc(doc(fs,'push',id),{uid:ui.user.uid,sub:JSON.stringify(sub.toJSON()),ts:Date.now()});
+  }catch(e){console.warn('push setup',e)}
+}
 function setBadge(){const n=db.notifs.filter(x=>!x.read).length;try{if(n&&navigator.setAppBadge)navigator.setAppBadge(n);else if(navigator.clearAppBadge)navigator.clearAppBadge()}catch(e){}document.title=(n?`(${n}) `:'')+'ThumbCraft'}
 function beep(){try{const c=new (window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.value=.15;o.connect(g);g.connect(c.destination);o.start();setTimeout(()=>{o.stop();c.close()},180)}catch(e){}}
 function sysNotify(text,tag){
@@ -331,9 +343,9 @@ async function nextId(name,start,prefix){
 async function createClientDoc(u,name,mobile){
   const cid=await nextId('clients',1001,'CL');
   await setDoc(doc(fs,'clients',u.uid),{uid:u.uid,cid,name,mobile,createdAt:Date.now()});
-  await addDoc(collection(fs,'notifs'),{to:'owner',text:`${cid} | ${name} signed up.`,ts:Date.now(),read:false});
+  await addDoc(collection(fs,'notifs'),{to:'owner',text:`${cid} | ${name} signed up.`,ts:Date.now(),read:false,pushed:false});
 }
-const notify=(to,text)=>addDoc(collection(fs,'notifs'),{to,text,ts:Date.now(),read:false});
+const notify=(to,text)=>addDoc(collection(fs,'notifs'),{to,text,ts:Date.now(),read:false,pushed:false});
 const addLog=(o,type,text)=>addDoc(collection(fs,'logs'),{uid:o.uid,cid:o.cid,name:o.cname||'',oid:o.id,type,text,ts:Date.now()});
 const upd=text=>({text,ts:Date.now()});
 const setOrder=(o,data)=>updateDoc(doc(fs,'orders',o.id),data);
@@ -342,7 +354,7 @@ onAuthStateChanged(auth,async u=>{
   stop(userUnsubs);
   ui.user=u;ui.role=u?(u.uid===OWNER_UID?'owner':'customer'):null;
   if(u){
-    startUser(u,ui.role);
+    startUser(u,ui.role);ensurePush();
     if(ui.role==='owner'){try{const s=await getDoc(doc(fs,'settings','app'));if(!s.exists())await setDoc(doc(fs,'settings','app'),DEFAULT_APP)}catch(e){console.error(e)}}
   }
   ui.ready=true;ui.tab='home';ui.cid=null;render();
@@ -813,7 +825,7 @@ const A={
       ui.crImg=null;ui.draft=null;ui.sel=id;closeSheet();ui.tab='home';render();
     },'Order submitted');
   },
-  async enotif(){try{const r=await Notification.requestPermission();if(r==='granted'){sysNotify('Notifications are on.','welcome');toast('Notifications turned on')}}catch(e){}render()},
+  async enotif(){try{const r=await Notification.requestPermission();if(r==='granted'){sysNotify('Notifications are on.','welcome');toast('Notifications turned on');ensurePush()}}catch(e){}render()},
   async ldel(el){await run(()=>deleteDoc(doc(fs,'logs',el.dataset.id)),'Entry deleted')},
   cdelask(el){
     const c=db.clients.find(x=>x.uid===el.dataset.id);if(!c)return;

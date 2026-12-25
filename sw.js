@@ -12,5 +12,8 @@ self.addEventListener('notificationclick',e=>{
 self.addEventListener('push',e=>{
   let d={};try{d=e.data?e.data.json():{}}catch(x){}
   const n=d.notification||d;
-  e.waitUntil(self.registration.showNotification(n.title||'ThumbCraft',{body:n.body||'You have a new update.',icon:'icon-192.png',badge:'icon-192.png',vibrate:[200,100,200]}));
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(n.title||'ThumbCraft',{body:n.body||'You have a new update. Tap to open.',icon:'icon-192.png',badge:'icon-192.png',vibrate:[200,100,200],tag:'tc-push',renotify:true}),
+    (self.navigator&&self.navigator.setAppBadge)?self.navigator.setAppBadge().catch(()=>{}):null
+  ]));
 });
