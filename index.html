@@ -39,7 +39,7 @@ p{margin:0}
 .ib{position:relative;width:38px;height:38px;border-radius:50%;border:0;background:transparent;display:grid;place-items:center;color:var(--ink)}
 .ib:hover{background:var(--soft)}
 .ib svg{width:22px;height:22px}
-.dot{position:absolute;top:1px;right:0;min-width:17px;height:17px;border-radius:9px;background:var(--bad);color:#fff;font:700 10.5px/17px var(--body);text-align:center;padding:0 4px}
+.dot{position:absolute;top:-2px;right:-3px;min-width:20px;height:20px;border-radius:10px;border:2px solid var(--bg);box-shadow:0 0 0 2px #ff3d5588;background:var(--bad);color:#fff;font:700 11px/16px var(--body);text-align:center;padding:0 4px}
 .avatar,.bigav{border-radius:50%;border:2px solid var(--accent);background:linear-gradient(135deg,#3a1a8c,#8b4dff);color:#fff;font:800 14px var(--head);box-shadow:var(--glow)}
 .avatar{width:36px;height:36px;margin-left:4px}
 .bigav{width:78px;height:78px;font-size:2rem;display:grid;place-items:center;margin:0 auto 8px}
@@ -184,7 +184,7 @@ body{margin:0}
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,updatePassword} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getFirestore,doc,getDoc,setDoc,updateDoc,addDoc,deleteDoc,collection,query,where,onSnapshot,runTransaction,writeBatch} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFirestore,doc,getDoc,setDoc,updateDoc,addDoc,deleteDoc,collection,query,where,onSnapshot,runTransaction,writeBatch,getDocs} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const firebaseConfig={
   apiKey:"AIzaSyC6EgO92fgve777-HpliV2pjz9qkKAbZII",
@@ -230,6 +230,7 @@ const SAMPLES=[['Gaming','#6a1bff','#ff2d95',['Minecraft Survival','GTA Funny Mo
 let prefs={theme:'dark',lang:'en'};
 try{const p=JSON.parse(localStorage.getItem('thumbcraft_prefs')||'null');if(p)prefs={...prefs,...p}}catch(e){}
 const savePrefs=()=>{try{localStorage.setItem('thumbcraft_prefs',JSON.stringify(prefs))}catch(e){}};
+let seenN=null;
 let db={app:null,pf:[],clients:[],me:null,orders:[],notifs:[],log:[]};
 let ui={ready:false,user:null,role:null,busy:false,tab:'home',cid:null,chat:[],hf:'all',ot:'all',pc:'all',pgrid:false,mt:'portfolio',login:{role:null,mode:'login'},rgImg:null,crImg:null,draft:null,sel:null};
 let pubUnsubs=[],userUnsubs=[],pvTimer=null,pending=false;
@@ -284,23 +285,37 @@ function authMsg(e){
 /* ---------- data layer ---------- */
 function stop(list){list.splice(0).forEach(u=>{try{u()}catch(e){}})}
 function listenErr(e){console.error(e);if(e&&e.code==='permission-denied')toast('Permission denied. Please log in again.')}
+function setBadge(){const n=db.notifs.filter(x=>!x.read).length;try{if(n&&navigator.setAppBadge)navigator.setAppBadge(n);else if(navigator.clearAppBadge)navigator.clearAppBadge()}catch(e){}document.title=(n?`(${n}) `:'')+'ThumbCraft'}
+function beep(){try{const c=new (window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.value=.15;o.connect(g);g.connect(c.destination);o.start();setTimeout(()=>{o.stop();c.close()},180)}catch(e){}}
+function sysNotify(text,tag){
+  if(!('Notification' in window)||Notification.permission!=='granted')return;
+  const opt={body:text,icon:'icon-192.png',badge:'icon-192.png',tag:tag||'tc',vibrate:[200,100,200]},name=(app()&&app().name)||'ThumbCraft';
+  if(navigator.serviceWorker&&navigator.serviceWorker.ready)navigator.serviceWorker.ready.then(r=>r.showNotification(name,opt)).catch(()=>{try{new Notification(name,opt)}catch(e){}});
+  else{try{new Notification(name,opt)}catch(e){}}
+}
+function handleNotifs(list){
+  setBadge();
+  if(seenN===null){seenN=new Set(list.map(n=>n.id));return}
+  const fresh=list.filter(n=>!seenN.has(n.id)&&!n.read);list.forEach(n=>seenN.add(n.id));
+  fresh.forEach(n=>{toast('New: '+n.text);beep();try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}if(document.hidden)sysNotify(n.text,n.id)});
+}
 function startPublic(){
   pubUnsubs.push(onSnapshot(doc(fs,'settings','app'),s=>{db.app=s.exists()?{...DEFAULT_APP,...s.data()}:null;soft()},listenErr));
   pubUnsubs.push(onSnapshot(collection(fs,'portfolio'),s=>{db.pf=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.ts||0)-(b.ts||0));soft()},listenErr));
 }
 function startUser(u,role){
-  stop(userUnsubs);db.me=null;db.clients=[];db.orders=[];db.notifs=[];db.log=[];
+  stop(userUnsubs);seenN=null;ui.noprofile=false;db.me=null;db.clients=[];db.orders=[];db.notifs=[];db.log=[];
   const O=(q,fn)=>userUnsubs.push(onSnapshot(q,s=>{fn(s);soft()},listenErr));
   const docs=s=>s.docs.map(d=>({id:d.id,...d.data()}));
   if(role==='owner'){
     O(collection(fs,'clients'),s=>{db.clients=docs(s)});
     O(collection(fs,'orders'),s=>{db.orders=docs(s)});
-    O(query(collection(fs,'notifs'),where('to','==','owner')),s=>{db.notifs=docs(s).sort((a,b)=>b.ts-a.ts)});
+    O(query(collection(fs,'notifs'),where('to','==','owner')),s=>{db.notifs=docs(s).sort((a,b)=>b.ts-a.ts);handleNotifs(db.notifs)});
     O(collection(fs,'logs'),s=>{db.log=docs(s).sort((a,b)=>b.ts-a.ts)});
   }else{
-    O(doc(fs,'clients',u.uid),s=>{db.me=s.exists()?{uid:u.uid,...s.data()}:null});
+    O(doc(fs,'clients',u.uid),s=>{db.me=s.exists()?{uid:u.uid,...s.data()}:null;ui.noprofile=!s.exists()});
     O(query(collection(fs,'orders'),where('uid','==',u.uid)),s=>{db.orders=docs(s)});
-    O(query(collection(fs,'notifs'),where('to','==',u.uid)),s=>{db.notifs=docs(s).sort((a,b)=>b.ts-a.ts)});
+    O(query(collection(fs,'notifs'),where('to','==',u.uid)),s=>{db.notifs=docs(s).sort((a,b)=>b.ts-a.ts);handleNotifs(db.notifs)});
     O(query(collection(fs,'logs'),where('uid','==',u.uid)),s=>{db.log=docs(s).sort((a,b)=>b.ts-a.ts)});
   }
 }
@@ -341,6 +356,7 @@ function render(){
   if(!ui.ready){root.innerHTML=`<div class="load">${logo(72)}<div class="spin"></div></div>`;return}
   if(!ui.user){root.innerHTML=loginView();return}
   const own=isOwner();
+  if(!own&&!db.me&&ui.noprofile&&!ui.reg){root.innerHTML=`<div class="load">${logo(72)}<h2>Your profile was removed</h2><p class="muted">Enter your name to continue.</p><div class="field" style="width:100%;max-width:300px"><input id="rname" type="text" placeholder="Full name" aria-label="Full name"></div><button class="btn block" style="max-width:300px" data-act="recreate">Continue</button><button class="btn ghost sm" data-act="logout">${t('logout')}</button></div>`;return}
   if(!own&&!db.me){root.innerHTML=`<div class="load">${logo(72)}<div class="spin"></div><p class="muted">Setting up your account...</p><button class="btn ghost sm" data-act="logout">${t('logout')}</button></div>`;return}
   const tabs=own?[['home','home'],['clients','users'],['requests','inbox'],['history','clock'],['manage','sliders']]:[['home','home'],['order','box'],['create','plus'],['history','clock'],['profile','user']];
   const unread=db.notifs.filter(n=>!n.read).length;
@@ -351,7 +367,7 @@ function render(){
   else{v={home:custHome,order:orderView,create:createView,history:custHistory,profile:profileView}[ui.tab]()}
   root.innerHTML=`<header class="top"><div class="brand">${logo(32)}${brandName(app().name)}</div>
   <div class="tools"><button class="ib" data-act="settings" aria-label="${t('settings')}">${ic('gear')}</button><button class="ib" data-act="notifs" aria-label="${t('notifs')}">${ic('bell')}${unread?`<span class="dot">${unread}</span>`:''}</button><button class="avatar" data-act="profile" aria-label="${t('profile')}">${esc(init)}</button></div></header>
-  <main class="view">${v}</main>
+  <main class="view">${('Notification' in window&&Notification.permission==='default')?`<div class="card" style="margin-bottom:12px"><div class="row nowrap"><div class="grow small">Turn on notifications to get order updates on your phone.</div><button class="btn blue sm" data-act="enotif">Turn on</button></div></div>`:''}${v}</main>
   <nav class="nav" aria-label="Main">${tabs.map(([k,i])=>`<button data-act="tab" data-v="${k}" class="${ui.tab===k?'on':''} ${k==='create'?'plus':''}">${ic(i)}<span>${t(k)}</span></button>`).join('')}</nav>`;
 }
 function loginView(){
@@ -462,7 +478,7 @@ function logSection(own){
   if(f!=='all')lg=lg.filter(l=>l.type===f);
   const fl=[['all','All'],['order','Orders'],['payment','Payments'],['download','Downloads'],['regen','Regenerate']];
   return`<section class="sec"><h2>Activity</h2><div class="chips">${fl.map(([k,l])=>`<button class="chip ${f===k?'on':''}" data-act="hf" data-v="${k}">${l}</button>`).join('')}</div>
-  ${lg.length?`<div class="tl">${lg.map(l=>`<div><b class="small">${own?esc(l.name||'Client')+' | ':''}${esc(l.text)}</b><p class="small muted">${fmt(l.ts)} | #${esc(l.oid)}</p></div>`).join('')}</div>`:'<div class="card empty">Nothing found</div>'}</section>`;
+  ${lg.length?`<div class="tl">${lg.map(l=>`<div><div class="row nowrap" style="justify-content:space-between;align-items:flex-start"><div class="grow"><b class="small">${own?esc(l.name||'Client')+' | ':''}${esc(l.text)}</b><p class="small muted">${fmt(l.ts)} | #${esc(l.oid)}</p></div>${own?`<button class="ib" style="flex:none" data-act="ldel" data-id="${esc(l.id)}" aria-label="Delete entry">${ic('trash')}</button>`:''}</div></div>`).join('')}</div>`:'<div class="card empty">Nothing found</div>'}</section>`;
 }
 function custHistory(){
   const all=myOrders(),f=ui.ot;
@@ -501,7 +517,7 @@ function ownerClients(){
     if(!c){ui.cid=null;return ownerClients()}
     const os=db.orders.filter(o=>o.uid===c.uid).sort((a,b)=>b.createdAt-a.createdAt);
     return`<button class="back" data-act="cback">${ic('back')} All clients</button>
-    <section class="sec"><div class="card center"><div class="bigav">${esc(c.name.trim().charAt(0).toUpperCase())}</div><h2>${esc(c.name)}</h2><p class="muted small">Client ID ${esc(c.cid)}</p><div style="text-align:left;margin-top:10px"><div class="kv"><span>Mobile</span><span>+91 ${esc(c.mobile)}</span></div><div class="kv"><span>Total orders</span><span>${os.length}</span></div><div class="kv"><span>Downloaded</span><span>${os.filter(o=>o.downloaded).length}</span></div></div></div>
+    <section class="sec"><div class="card center"><div class="bigav">${esc(c.name.trim().charAt(0).toUpperCase())}</div><h2>${esc(c.name)}</h2><p class="muted small">Client ID ${esc(c.cid)}</p><div style="text-align:left;margin-top:10px"><div class="kv"><span>Mobile</span><span>+91 ${esc(c.mobile)}</span></div><div class="kv"><span>Total orders</span><span>${os.length}</span></div><div class="kv"><span>Downloaded</span><span>${os.filter(o=>o.downloaded).length}</span></div></div><button class="btn bad block" style="margin-top:12px" data-act="cdelask" data-id="${esc(c.uid)}">${ic('trash')} Delete this client</button></div>
     ${os.map(o=>`<div class="card sec"><div class="row nowrap" style="justify-content:space-between"><b>${esc(o.title)}</b>${pill(o.status)}</div><p class="small muted">#${esc(o.id)} | ${fmt(o.createdAt)} | ${o.price===0?'Free':inr(o.price)}${o.unlocked?' | Unlocked':''}</p>
     ${o.preview?`<img class="thumb" src="${o.preview}" alt="Uploaded thumbnail">`:''}
     <div class="row">${orderActions(o)}<button class="btn ghost sm" data-act="req" data-id="${esc(o.id)}">Details</button></div>
@@ -509,7 +525,7 @@ function ownerClients(){
     <div class="chips">${['Your thumbnail is ready','You can download your thumbnail','Your thumbnail is downloaded','Payment successful'].map(l=>`<button class="chip" data-act="msg" data-id="${esc(o.id)}" data-v="${esc(l)}">${l}</button>`).join('')}</div>
     <div class="chatbar"><input id="cm-${esc(o.id)}" type="text" placeholder="Type your message" aria-label="Custom message"><button class="btn blue" data-act="msgc" data-id="${esc(o.id)}" aria-label="Send">${ic('send')}</button></div></div>`).join('')}</section>`;
   }
-  return`<section class="sec"><header><h2>${t('clients')}</h2><span class="small muted">${db.clients.length}</span></header><div class="list">${db.clients.map(c=>{const n=db.orders.filter(o=>o.uid===c.uid).length;return`<button class="item" data-act="client" data-id="${esc(c.uid)}"><span class="avatar" style="display:grid;place-items:center;flex:none">${esc(c.name.charAt(0).toUpperCase())}</span><div class="grow"><b>${esc(c.name)}</b><span class="small muted">${esc(c.cid)} | +91 ${esc(c.mobile)}</span></div><span class="pill">${n} orders</span></button>`}).join('')||'<div class="card empty">No clients yet</div>'}</div></section>`;
+  return`<section class="sec"><header><h2>${t('clients')}</h2><span class="small muted">${db.clients.length}</span></header><div class="list">${db.clients.map(c=>{const n=db.orders.filter(o=>o.uid===c.uid).length;return`<div class="row nowrap" style="gap:6px"><button class="item" style="flex:1;min-width:0" data-act="client" data-id="${esc(c.uid)}"><span class="avatar" style="display:grid;place-items:center;flex:none">${esc(c.name.charAt(0).toUpperCase())}</span><div class="grow"><b>${esc(c.name)}</b><span class="small muted">${esc(c.cid)} | +91 ${esc(c.mobile)}</span></div><span class="pill">${n} orders</span></button><button class="ib" style="flex:none" data-act="cdelask" data-id="${esc(c.uid)}" aria-label="Delete client">${ic('trash')}</button></div>`}).join('')||'<div class="card empty">No clients yet</div>'}</div></section>`;
 }
 function ownerRequests(){
   const os=db.orders.filter(o=>o.status!=='cancelled').sort((a,b)=>b.createdAt-a.createdAt);
@@ -616,7 +632,7 @@ function ownerIntents(){
    {r:/client|customer|who is/,t:()=>`A client is a customer who registered in the app. Open the Clients tab to see each client, their orders, upload thumbnails and send messages.`},
    {r:/upload|deliver|thumbnail|design|send/,t:()=>`Open Clients, choose the client, then tap Upload Thumbnail on their order. The client sees it blurred and gets a notification.`},
    {r:/confirm|reject|accept|approve/,t:()=>`Open the Orders tab, tap an order and choose Confirm or Reject.`},
-   {r:/delete|remove|clear/,t:()=>`To delete an order, open it and tap Delete order. To delete notifications, open the bell and use the dustbin icon or Clear all.`},
+   {r:/delete|remove|clear/,t:()=>`To delete an order, open it and tap Delete order. To delete a client with all their data, open Clients and tap the dustbin. In History, each activity entry has its own dustbin. For notifications, open the bell and use the dustbin or Clear all.`},
    {r:/price|free|cost|delivery time|hours|charge/,t:()=>`Go to Manage, then Pricing, to change the price and delivery time or switch Free mode on. In Free mode, clients download without paying.`},
    {r:/qr|upi/,t:()=>`Go to Manage, then QR, to upload your payment QR and save your UPI ID.`},
    {r:/portfolio|sample|categor/,t:()=>`Go to Manage, then Portfolio, to add, replace or delete thumbnails. You can create new categories too.`},
@@ -697,12 +713,14 @@ const A={
     if(n.length<2)return toast('Please enter your full name');
     if(!/^[6-9]\d{9}$/.test(m))return toast('Enter a valid 10-digit mobile number');
     if(!/^\d{6}$/.test(p))return toast('Your PIN must be 6 digits');
+    ui.reg=true;
     await run(async()=>{
       try{
         const cr=await createUserWithEmailAndPassword(auth,m+'@c.thumbcraft.app',p);
         await createClientDoc(cr.user,n,m);
       }catch(e){if(e.code)e.userMsg=authMsg(e);throw e}
     },'Account created');
+    ui.reg=false;render();
   },
   async ologin(){
     const n=$('#oname').value.trim(),p=$('#opass').value;
@@ -794,6 +812,29 @@ const A={
       await notify('owner',`${id} | ${o.cname} placed a new order.`);
       ui.crImg=null;ui.draft=null;ui.sel=id;closeSheet();ui.tab='home';render();
     },'Order submitted');
+  },
+  async enotif(){try{const r=await Notification.requestPermission();if(r==='granted'){sysNotify('Notifications are on.','welcome');toast('Notifications turned on')}}catch(e){}render()},
+  async ldel(el){await run(()=>deleteDoc(doc(fs,'logs',el.dataset.id)),'Entry deleted')},
+  cdelask(el){
+    const c=db.clients.find(x=>x.uid===el.dataset.id);if(!c)return;
+    const n=db.orders.filter(o=>o.uid===c.uid).length;
+    sheet('Delete client',`<p style="margin-bottom:6px">Delete <b>${esc(c.name)}</b> (${esc(c.cid)})?</p><p class="small muted" style="margin-bottom:14px">Their profile, ${n} order(s), thumbnails, payment history and notifications will be removed permanently. Their paid amounts will be removed from Total earning. This cannot be undone.</p><div class="row two"><button class="btn bad" data-act="cdeldo" data-id="${esc(c.uid)}">Yes, delete</button><button class="btn ghost" data-act="close">Cancel</button></div>`,true);
+  },
+  async cdeldo(el){
+    const uid=el.dataset.id;
+    await run(async()=>{
+      const refs=[];
+      db.orders.filter(o=>o.uid===uid).forEach(o=>{refs.push(doc(fs,'orders',o.id,'files','hd'));refs.push(doc(fs,'orders',o.id))});
+      db.log.filter(l=>l.uid===uid).forEach(l=>refs.push(doc(fs,'logs',l.id)));
+      const ns=await getDocs(query(collection(fs,'notifs'),where('to','==',uid)));ns.forEach(d=>refs.push(d.ref));
+      refs.push(doc(fs,'clients',uid));
+      for(let i=0;i<refs.length;i+=400){const b=writeBatch(fs);refs.slice(i,i+400).forEach(r=>b.delete(r));await b.commit()}
+      ui.cid=null;closeSheet();
+    },'Client deleted');
+  },
+  async recreate(){
+    const n=($('#rname').value||'').trim();if(n.length<2)return toast('Please enter your full name');
+    await run(async()=>{const u=auth.currentUser;await createClientDoc(u,n,(u.email||'').split('@')[0])},'Profile restored');
   },
   client(el){ui.cid=el.dataset.id;ui.tab='clients';closeSheet();render();window.scrollTo(0,0)},
   cback(){ui.cid=null;render()},
