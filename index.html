@@ -823,12 +823,12 @@ const A={
   async cdeldo(el){
     const uid=el.dataset.id;
     await run(async()=>{
-      const refs=[];
-      db.orders.filter(o=>o.uid===uid).forEach(o=>{refs.push(doc(fs,'orders',o.id,'files','hd'));refs.push(doc(fs,'orders',o.id))});
-      db.log.filter(l=>l.uid===uid).forEach(l=>refs.push(doc(fs,'logs',l.id)));
-      const ns=await getDocs(query(collection(fs,'notifs'),where('to','==',uid)));ns.forEach(d=>refs.push(d.ref));
-      refs.push(doc(fs,'clients',uid));
-      for(let i=0;i<refs.length;i+=400){const b=writeBatch(fs);refs.slice(i,i+400).forEach(r=>b.delete(r));await b.commit()}
+      const del=async refs=>{for(let i=0;i<refs.length;i+=400){const b=writeBatch(fs);refs.slice(i,i+400).forEach(r=>b.delete(r));await b.commit()}};
+      const ord=[];db.orders.filter(o=>o.uid===uid).forEach(o=>{ord.push(doc(fs,'orders',o.id,'files','hd'));ord.push(doc(fs,'orders',o.id))});
+      if(ord.length)await del(ord);
+      try{await del(db.log.filter(l=>l.uid===uid).map(l=>doc(fs,'logs',l.id)))}catch(e){console.warn('log cleanup skipped',e)}
+      try{const ns=await getDocs(query(collection(fs,'notifs'),where('to','==',uid)));await del(ns.docs.map(d=>d.ref))}catch(e){console.warn('notif cleanup skipped',e)}
+      await deleteDoc(doc(fs,'clients',uid));
       ui.cid=null;closeSheet();
     },'Client deleted');
   },
